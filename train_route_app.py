@@ -55,12 +55,19 @@ def parse_status(html: str, base_url: str = AREA_URL) -> dict:
         name = a.get_text(strip=True)
         if len(name) < 2:
             continue
-        if name in result and result[name]["status"] in STATUS_WORDS:
+        if name in result and result[name]["status"] != "不明":
             continue  # 状態が読み取れた方を優先
         row = a.find_parent(["tr", "li"])
         text = row.get_text(" ", strip=True) if row else ""
         rest = text.replace(name, "", 1).strip()
-        status = next((w for w in STATUS_WORDS if w in rest), "")
+        status = ""
+        if row is not None and row.name == "tr":
+            cells = [c.get_text(" ", strip=True) for c in row.find_all(["td", "th"])]
+            if len(cells) >= 2:
+                status = cells[1]          # 2列目 = 状態
+                rest = " ".join(cells[2:]).strip()
+        if not status:
+            status = next((w for w in STATUS_WORDS if w in rest), "")
         if not status and rest:
             status = rest.split()[0]
         result[name] = {
@@ -105,7 +112,12 @@ def is_normal(info: dict) -> bool:
 
 
 def show_line(name: str, info: dict):
-    icon = "✅" if is_normal(info) else "⚠️"
+    if is_normal(info):
+        icon = "✅"
+    elif info["status"] == "その他":
+        icon = "ℹ️"
+    else:
+        icon = "⚠️"
     text = f"{icon} **{name}**　{info['status']}"
     if not is_normal(info):
         text += f"\n\n　{info['detail']}"
