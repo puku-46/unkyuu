@@ -7,11 +7,13 @@
   曜日 : 空欄=毎日 / 「月水金」「月,水」「平日」などで限定
 
 認証情報の探し方(上から順)
-  1. 環境変数 GCP_SERVICE_ACCOUNT_JSON(サービスアカウントのJSONキーの中身)
-  2. Streamlit secrets の [connections.gsheets](株主優待アプリと同じ書き方)
+  1. 環境変数 GSHEETS_TOML : Streamlit の Secrets にある [connections.gsheets] の
+     内容をそのまま貼り付けたもの(GitHub Actions 用。スプレッドシートの指定も含む)
+  2. 環境変数 GCP_SERVICE_ACCOUNT_JSON(サービスアカウントのJSONキーの中身)
+  3. Streamlit secrets の [connections.gsheets](株主優待アプリと同じ書き方)
 スプレッドシートの指定
-  1. 環境変数 GSHEET_URL(URLまたはID)
-  2. Streamlit secrets [connections.gsheets] の spreadsheet
+  1. 上記の spreadsheet 項目
+  2. 環境変数 GSHEET_URL(URLまたはID)
 """
 import json
 import os
@@ -43,15 +45,26 @@ def _secrets_block():
         return None
 
 
+def _toml_block(text: str):
+    import tomllib
+    data = tomllib.loads(text)
+    return dict(data.get("connections", {}).get("gsheets", data))
+
+
 def _config():
-    blk = _secrets_block() or {}
+    blk = {}
+    toml_text = os.environ.get("GSHEETS_TOML")
+    if toml_text and toml_text.strip():
+        blk = _toml_block(toml_text)
+    else:
+        blk = _secrets_block() or {}
     info = None
     raw = os.environ.get("GCP_SERVICE_ACCOUNT_JSON")
-    if raw:
-        info = json.loads(raw)
-    elif blk.get("private_key"):
+    if blk.get("private_key"):
         info = {k: v for k, v in blk.items() if k not in ("spreadsheet", "worksheet")}
-    ref = os.environ.get("GSHEET_URL") or blk.get("spreadsheet")
+    elif raw:
+        info = json.loads(raw)
+    ref = blk.get("spreadsheet") or os.environ.get("GSHEET_URL")
     if not info or not ref:
         raise NotConfigured("認証情報またはスプレッドシートの指定がありません")
     return info, ref
