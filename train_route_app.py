@@ -53,8 +53,10 @@ def parse_status(html: str, base_url: str = AREA_URL) -> dict:
         if "/diainfo/area/" in href or "/diainfo/pref/" in href:
             continue
         name = a.get_text(strip=True)
-        if len(name) < 2 or name in result:
+        if len(name) < 2:
             continue
+        if name in result and result[name]["status"] in STATUS_WORDS:
+            continue  # 状態が読み取れた方を優先
         row = a.find_parent(["tr", "li"])
         text = row.get_text(" ", strip=True) if row else ""
         rest = text.replace(name, "", 1).strip()
@@ -74,7 +76,7 @@ def parse_status(html: str, base_url: str = AREA_URL) -> dict:
 # ---------------------------------------------------------------
 def norm(s: str) -> str:
     s = unicodedata.normalize("NFKC", s)
-    s = re.sub(r"[（(].*?[）)]", "", s)          # (東京~熱海) などを除去
+    s = re.sub(r"[（(\[［].*?[）)\]］]", "", s)   # (各停) [東京~熱海] などを除去
     s = re.sub(r"JR|東日本|[・\s]", "", s)
     return s
 
