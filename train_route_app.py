@@ -94,17 +94,24 @@ def core(s: str) -> str:
 
 
 def match_lines(target: str, status: dict) -> list:
+    """完全一致 → 前方一致 → 部分一致 の順に探し、最初に見つかった段階の結果だけ返す。"""
     key = core(target)
     if not key:
         return []
-    hits = []
+    cands = []
     for name, info in status.items():
-        n = norm(name)
-        if key in n:
-            if "新幹線" in n and "新幹線" not in target:
-                continue  # 「東海道線」で新幹線を拾わない
-            hits.append((name, info))
-    return hits
+        if "新幹線" in name and "新幹線" not in target:
+            continue  # 「東海道線」で新幹線を拾わない
+        cands.append((name, info, core(name)))
+    tiers = [
+        [(n, i) for n, i, c in cands if c == key],            # 完全一致
+        [(n, i) for n, i, c in cands if c.startswith(key)],   # 前方一致
+        [(n, i) for n, i, c in cands if key in c],            # 部分一致
+    ]
+    for hits in tiers:
+        if hits:
+            return hits
+    return []
 
 
 def is_normal(info: dict) -> bool:
