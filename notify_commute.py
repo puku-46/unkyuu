@@ -56,7 +56,7 @@ def send(text: str):
     url = os.environ.get("WEBHOOK_URL")
     if not url:
         raise RuntimeError("WEBHOOK_URL が設定されていません")
-    res = requests.post(url, json={"message": text}, timeout=15)
+    res = requests.post(url, json={"text": text}, timeout=15)   # Make側のフィルターが text を見る
     res.raise_for_status()
     print("送信しました:", res.status_code)
 
