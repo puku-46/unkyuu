@@ -3,7 +3,7 @@ name: commute-notify
 on:
   schedule:
     # UTC 21:30 (日〜木) = 日本時間 6:30 (月〜金)。時刻を変えるときは UTC に直す(日本時間 - 9時間)
-    - cron: "30 21 * * 0-4"
+    - cron: "0 21 * * 0-4"
   workflow_dispatch:   # 手動実行(テスト用)
     inputs:
       dry_run:
