@@ -25,10 +25,12 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install
-        run: pip install requests beautifulsoup4 jpholiday
+        run: pip install requests beautifulsoup4 jpholiday gspread
       - name: Check commute lines
         env:
           WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
+          GCP_SERVICE_ACCOUNT_JSON: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON }}
+          GSHEET_URL: ${{ secrets.GSHEET_URL }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
           FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force && '1' || '0' }}
         run: python notify_commute.py
