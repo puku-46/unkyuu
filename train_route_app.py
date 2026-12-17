@@ -7,18 +7,22 @@
 運行情報の取得・照合は train_core.py(通知スクリプトと共通)にある。
 同じ場所に train_core.py を置くこと。
 """
-from datetime import datetime
-import urllib.parse
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import streamlit as st
 
 import commute_store
 from train_core import fetch_status as _fetch_status, is_normal, match_lines
+import route_search as rs
 
 DEFAULT_COMMUTE = "横浜線\n東海道線\n京浜東北線"
 
 fetch_status = st.cache_data(ttl=120, show_spinner=False)(_fetch_status)
+JST = ZoneInfo("Asia/Tokyo")
+fetch_rail_html = st.cache_data(ttl=300, show_spinner=False)(rs.fetch_rail_html)
+car_estimate = st.cache_data(ttl=3600, show_spinner=False)(rs.car_estimate)
 load_commute_rows = st.cache_data(ttl=60, show_spinner=False)(commute_store.load_rows)
 
 
@@ -36,26 +40,6 @@ def show_line(name: str, info: dict):
 
 
 # ---------------------------------------------------------------
-# ルート検索リンク
-# ---------------------------------------------------------------
-def yahoo_transit_url(origin: str, dest: str, when: datetime, arrive: bool) -> str:
-    q = {
-        "from": origin, "to": dest,
-        "y": when.year, "m": f"{when.month:02d}", "d": f"{when.day:02d}",
-        "hh": when.hour, "m1": when.minute // 10, "m2": when.minute % 10,
-        "type": 4 if arrive else 1,   # 1=出発 4=到着
-    }
-    return "https://transit.yahoo.co.jp/search/result?" + urllib.parse.urlencode(q)
-
-
-def gmap_url(origin: str, dest: str, mode: str, avoid_tolls: bool = False) -> str:
-    q = {"api": 1, "origin": origin, "destination": dest, "travelmode": mode}
-    if avoid_tolls:
-        q["avoid"] = "tolls"
-    return "https://www.google.com/maps/dir/?" + urllib.parse.urlencode(q)
-
-
-# ---------------------------------------------------------------
 # 画面
 # ---------------------------------------------------------------
 st.set_page_config(page_title="運行情報＆ルート検索", page_icon="🚃")
@@ -69,7 +53,7 @@ except Exception as e:  # noqa: BLE001
 
 col1, col2 = st.columns([3, 1])
 col1.caption(
-    f"取得路線数: {len(status)} ／ 取得時刻: {datetime.now():%H:%M:%S}（2分キャッシュ）"
+    f"取得路線数: {len(status)} ／ 取得時刻: {datetime.now(JST):%H:%M:%S}（2分キャッシュ）"
 )
 if col2.button("🔄 更新"):
     fetch_status.clear()
@@ -134,32 +118,131 @@ with tab1:
                 st.error(f"保存に失敗しました: {e}")
 
 # ② 外出ルート ---------------------------------------------------
+def line_icon(info) -> str:
+    if is_normal(info):
+        return "✅"
+    return "ℹ️" if info["status"] == "その他" else "⚠️"
+
+
+def hhmm_plus(when: datetime, minutes: int, sign: int = 1) -> str:
+    return (when + sign * timedelta(minutes=minutes)).strftime("%H:%M")
+
+
+def do_search(origin, dest, when, arrive):
+    out = {"origin": origin, "dest": dest, "when": when, "arrive": arrive,
+           "rail": [], "rail_error": None, "rail_html": "",
+           "car": None, "car_error": None}
+    try:
+        out["rail_html"] = fetch_rail_html(origin, dest, when, arrive)
+        out["rail"] = rs.parse_routes(out["rail_html"], status)
+    except Exception as e:  # noqa: BLE001
+        out["rail_error"] = f"{type(e).__name__}: {e}"
+    try:
+        out["car"] = car_estimate(origin, dest)
+    except Exception as e:  # noqa: BLE001
+        out["car_error"] = str(e)
+    return out
+
+
 with tab2:
+    now = datetime.now(JST)
     c1, c2 = st.columns(2)
     origin = c1.text_input("出発地", "新宿")
     dest = c2.text_input("目的地", "町田")
     c3, c4, c5 = st.columns(3)
-    d = c3.date_input("日付", datetime.now().date())
-    t = c4.time_input("時刻", datetime.now().time().replace(second=0, microsecond=0))
+    d = c3.date_input("日付", now.date())
+    t = c4.time_input("時刻", now.time().replace(second=0, microsecond=0))
     arrive = c5.radio("時刻の意味", ["出発", "到着"], horizontal=True) == "到着"
     when = datetime.combine(d, t)
 
-    st.subheader("ルートを開く")
-    b1, b2, b3 = st.columns(3)
-    b1.link_button("🚃 鉄道（Yahoo!乗換案内）", yahoo_transit_url(origin, dest, when, arrive))
-    b2.link_button("🚗 車（Googleマップ）", gmap_url(origin, dest, "driving"))
-    b3.link_button("🚗 車・下道優先", gmap_url(origin, dest, "driving", avoid_tolls=True))
-    st.caption(
-        "高速道路の規制・渋滞: "
-        "[JARTIC 道路交通情報](https://www.jartic.or.jp/) ／ "
-        "[NEXCO東日本 交通情報](https://www.driveplaza.com/)"
-    )
+    if st.button("🔍 検索", type="primary", key="outing_search"):
+        with st.spinner("検索中…"):
+            st.session_state["outing"] = do_search(origin.strip(), dest.strip(), when, arrive)
 
-    st.subheader("使う路線の運行状況")
-    st.caption("経路を開いて確認した路線を選ぶと、その運行情報を照合します。")
-    chosen = st.multiselect("利用する路線", sorted(status.keys()))
-    for name in chosen:
-        show_line(name, status[name])
+    res = st.session_state.get("outing")
+    if res:
+        st.caption(
+            f"{res['origin']} → {res['dest']} ／ {res['when']:%m/%d %H:%M}"
+            f"{'着' if res['arrive'] else '発'}"
+        )
+
+        # ---- 鉄道 ----
+        st.subheader("🚃 鉄道")
+        if res["rail_error"]:
+            st.warning(f"鉄道ルートを取得できませんでした（{res['rail_error']}）")
+        elif not res["rail"]:
+            st.info(
+                "鉄道ルートを読み取れませんでした。駅名を確認するか、"
+                "下のボタンでYahoo!乗換案内を開いてください。"
+            )
+        for n, r in enumerate(res["rail"], 1):
+            bad = any(
+                not is_normal(h[1]) and h[1]["status"] != "その他"
+                for ln in r["lines"] for h in ln["hits"][:1]
+            )
+            with st.container(border=True):
+                meta = []
+                if r["minutes"] is not None:
+                    meta.append(f"{r['minutes']}分")
+                if r["transfers"] is not None:
+                    meta.append(f"乗換{r['transfers']}回")
+                if r["fare"]:
+                    meta.append(f"{r['fare']}円")
+                head = f"**候補{n}　{r['dep']}発 → {r['arr']}着**"
+                if meta:
+                    head += "　" + "・".join(meta)
+                if bad:
+                    head += "　⚠️ 遅延の可能性あり"
+                st.markdown(head)
+                for ln in r["lines"]:
+                    if ln["hits"]:
+                        name, info = ln["hits"][0]
+                        st.markdown(
+                            f"　{line_icon(info)} {ln['label']}　{info['status']}"
+                            + ("" if is_normal(info) else f"　{info['detail']}")
+                        )
+                    else:
+                        st.markdown(f"　ℹ️ {ln['label']}　運行情報の対象外")
+        st.link_button(
+            "Yahoo!乗換案内で開く",
+            rs.yahoo_transit_url(res["origin"], res["dest"], res["when"], res["arrive"]),
+        )
+
+        # ---- 車 ----
+        st.subheader("🚗 車")
+        car = res["car"]
+        if car:
+            if res["arrive"]:
+                timing = f"出発の目安 **{hhmm_plus(res['when'], car['minutes'], -1)}** → {res['when']:%H:%M}着"
+            else:
+                timing = f"{res['when']:%H:%M}発 → 到着の目安 **{hhmm_plus(res['when'], car['minutes'])}**"
+            with st.container(border=True):
+                st.markdown(f"**約{car['minutes']}分・{car['km']}km**　{timing}")
+                st.caption(
+                    "渋滞・信号待ち・休憩は含まない目安です。実際の所要時間はGoogleマップで確認してください。"
+                )
+                st.caption(
+                    f"検索した地点: {car['from_name'][:36]} → {car['to_name'][:36]}"
+                    "（場所が違うときは、地名や住所を詳しく入力してください）"
+                )
+        else:
+            st.warning(f"車の所要時間を計算できませんでした（{res['car_error']}）")
+        g1, g2, _ = st.columns([2, 2, 1])
+        g1.link_button("🗺️ Googleマップで開く（高速利用）",
+                       rs.gmap_url(res["origin"], res["dest"]))
+        g2.link_button("🗺️ 下道優先で開く",
+                       rs.gmap_url(res["origin"], res["dest"], avoid_tolls=True))
+        st.caption(
+            "高速道路の規制・渋滞: "
+            "[JARTIC 道路交通情報](https://www.jartic.or.jp/) ／ "
+            "[NEXCO東日本 交通情報](https://www.driveplaza.com/)"
+        )
+
+        if res["rail_html"]:
+            with st.expander("🔧 鉄道の取得結果（読み取れないとき用）"):
+                st.write(f"HTML文字数: {len(res['rail_html'])} ／ 読み取れた候補数: {len(res['rail'])}")
+                st.download_button("取得したHTMLを保存", res["rail_html"],
+                                   "rail_debug.html", "text/html")
 
 # ③ 全路線の異常 -------------------------------------------------
 with tab3:
